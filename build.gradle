@@ -1,0 +1,23 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+        // Maven Central 备用镜像：部分网络环境下 repo1.maven.org 未同步该 AAR
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.2.1'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}

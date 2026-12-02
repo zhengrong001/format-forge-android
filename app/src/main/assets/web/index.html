@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<title>Format Forge</title>
+<style>
+  :root{
+    --paper:#F2F3EB; --card:#FFFFFF; --card-soft:#FAFBF6;
+    --ink:#1A1A18; --muted:#77776C; --faint:#A6A69A;
+    --line:#E3E5DA; --line-strong:#D3D6C7;
+    --accent:#FAD709; --accent-soft:#FFF6C4;
+    --ok:#3F8561; --danger:#C4553F;
+    --radius:20px; --radius-sm:14px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--paper); color:var(--ink);
+    font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Roboto","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased; min-height:100vh;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.45;
+    background-image:radial-gradient(#00000009 1px,transparent 1px);background-size:5px 5px;
+  }
+  .wrap{position:relative;z-index:1;max-width:640px;margin:0 auto;padding:18px 16px calc(48px + env(safe-area-inset-bottom));overflow-x:hidden}
+
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+  .htext{flex:1;min-width:0}
+  .mark{width:46px;height:46px;border-radius:15px;background:var(--ink);display:grid;place-items:center;flex:none}
+  .mark svg{width:24px;height:24px}
+  h1{font-size:23px;line-height:1.1;letter-spacing:-.04em;font-weight:900;margin:0 0 4px}
+  h1 em{font-style:normal;background:var(--accent);padding:0 7px;border-radius:8px}
+  .sub{font-size:11.5px;color:var(--muted);margin:0;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .badge{
+    margin-left:auto;display:inline-flex;align-items:center;gap:6px;background:var(--card);
+    border:1px solid var(--line);border-radius:999px;padding:7px 10px;font-size:10.5px;font-weight:700;
+    white-space:nowrap;flex:none;max-width:118px;overflow:hidden;text-overflow:ellipsis;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px #3f856122}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:14px}
+  .card h2{font-size:11.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+  .card h2 .n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;background:var(--paper);border-radius:7px;font-size:10.5px;margin-left:5px;color:var(--ink)}
+
+  .drop{
+    border:2px dashed var(--line-strong);border-radius:var(--radius-sm);background:var(--card-soft);
+    padding:26px 16px;text-align:center;cursor:pointer;transition:.2s;min-height:132px;display:flex;flex-direction:column;justify-content:center;
+  }
+  .drop:active{border-color:var(--ink);background:var(--accent-soft);transform:scale(.99)}
+  .drop .ico{width:48px;height:48px;margin:0 auto 11px;border-radius:16px;background:var(--accent);display:grid;place-items:center}
+  .drop .ico svg{width:23px;height:23px}
+  .drop strong{display:block;font-size:15px;font-weight:800;margin-bottom:5px}
+  .drop span{font-size:11.5px;color:var(--muted);line-height:1.6}
+
+  .hint{margin-top:12px;background:var(--accent-soft);border:1px solid #F0DE7A;border-radius:var(--radius-sm);padding:11px 13px;font-size:12px;line-height:1.55;display:none}
+  .hint.show{display:block;animation:fade .3s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+
+  .queue-head{display:flex;align-items:center;justify-content:space-between;margin:20px 0 11px}
+  .queue-head h2{margin:0}
+  .linkbtn{background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:8px 4px}
+  .filelist{display:flex;flex-direction:column;gap:9px}
+  .empty{color:var(--faint);font-size:12.5px;text-align:center;padding:22px 10px;border:1px dashed var(--line);border-radius:var(--radius-sm)}
+  .file{display:flex;align-items:center;gap:11px;background:var(--card-soft);border:1px solid var(--line);border-radius:var(--radius-sm);padding:11px 12px;animation:pop .3s cubic-bezier(.22,1,.36,1) both}
+  @keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .ftype{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;flex:none;font-size:9.5px;font-weight:900}
+  .ftype.video{background:#DCEAF2} .ftype.audio{background:#F6E6CF} .ftype.image{background:#E4EEDC} .ftype.unknown{background:var(--line)}
+  .finfo{min-width:0;flex:1}
+  .fname{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fmeta{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rm{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer;font-size:17px;line-height:1;flex:none}
+
+  .tabs{display:flex;gap:5px;background:var(--paper);padding:4px;border-radius:11px;margin-bottom:12px}
+  .tab{flex:1;border:none;background:transparent;border-radius:8px;padding:10px 4px;font-size:12.5px;font-weight:700;color:var(--muted);cursor:pointer}
+  .tab.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px #0000000d}
+  .search{width:100%;border:1px solid var(--line);background:var(--card-soft);border-radius:11px;padding:11px 13px;font-size:13px;font-family:inherit;color:var(--ink);margin-bottom:12px;-webkit-appearance:none}
+  .search:focus{outline:none;border-color:var(--ink);background:var(--card)}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;min-height:80px;align-content:flex-start}
+  .chip{border:1px solid var(--line);background:var(--card-soft);border-radius:10px;padding:9px 12px;font-size:12.5px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:6px;min-height:38px}
+  .chip.on{background:var(--accent);border-color:var(--accent);box-shadow:0 2px 0 #E4C400}
+  .chip small{font-weight:600;color:var(--faint);font-size:10px}
+  .chip.on small{color:#7A6600}
+  .crossnote{font-size:11px;color:var(--faint);margin:11px 0 0;line-height:1.6}
+
+  .section-label{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--muted);margin:20px 0 9px;text-transform:uppercase}
+  .quality{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}
+  .q{border:1px solid var(--line);background:var(--card-soft);border-radius:11px;padding:10px 11px;cursor:pointer;font-size:12px;font-weight:700;display:flex;align-items:flex-start;gap:8px}
+  .q.on{border-color:var(--ink);background:var(--card);box-shadow:inset 0 0 0 1px var(--ink)}
+  .q .radio{width:14px;height:14px;border-radius:50%;border:2px solid var(--line-strong);flex:none;margin-top:1px}
+  .q.on .radio{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3px var(--card)}
+  .q small{display:block;font-weight:500;color:var(--faint);font-size:10px;margin-top:2px;line-height:1.4}
+
+  .outrow{display:flex;gap:7px;align-items:center}
+  .outpath{flex:1;background:var(--card-soft);border:1px solid var(--line);border-radius:11px;padding:11px 12px;font-size:11px;color:var(--muted);text-align:center;font-weight:600}
+
+  .start{
+    width:100%;margin-top:20px;border:none;background:var(--ink);color:#fff;border-radius:14px;
+    padding:16px;font-size:15px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;min-height:52px;
+  }
+  .start:disabled{opacity:.4}
+  .start:active:not(:disabled){transform:scale(.99)}
+
+  .toprow{display:flex;align-items:center;justify-content:space-between;margin-bottom:13px;gap:10px}
+  .toprow h2{margin:0}
+  .actions{display:flex;gap:6px}
+  .iconbtn{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 11px;font-size:11.5px;font-weight:700;cursor:pointer;min-height:36px}
+  .iconbtn:disabled{opacity:.4}
+  .jobs{display:flex;flex-direction:column;gap:9px}
+  .job{border:1px solid var(--line);border-radius:var(--radius-sm);padding:13px 14px;background:var(--card-soft);animation:pop .3s ease both}
+  .job.done{background:#F3F8F3;border-color:#CFE3D3}
+  .job.err{background:#FCF2F0;border-color:#EBCFC8}
+  .jrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .jname{font-size:13px;font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
+  .jarrow{color:var(--faint);font-size:11px}
+  .jtarget{font-size:10.5px;font-weight:800;background:var(--accent);padding:3px 7px;border-radius:6px}
+  .jstate{margin-left:auto;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}
+  .jstate.ok{color:var(--ok)} .jstate.bad{color:var(--danger)}
+  .jbar{height:6px;background:var(--line);border-radius:99px;margin-top:11px;overflow:hidden}
+  .jbar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .3s}
+  .jbar.ok i{background:var(--ok)}
+  .jfoot{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11px;color:var(--muted);gap:9px;flex-wrap:wrap}
+  .dl{display:inline-flex;align-items:center;gap:5px;background:var(--ink);color:#fff;border:none;padding:10px 15px;border-radius:10px;font-size:12px;font-weight:700;min-height:38px}
+  .jlog{margin-top:9px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;color:var(--danger);background:#fff;border-radius:8px;padding:9px 10px;word-break:break-all;line-height:1.5;max-height:110px;overflow:auto}
+  .logbox{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+  .logbox summary{font-size:11.5px;font-weight:700;color:var(--muted);list-style:none;padding:6px 0}
+  .logbox summary::-webkit-details-marker{display:none}
+  .logbox summary::before{content:"▸ ";display:inline-block}
+  .logbox[open] summary::before{transform:rotate(90deg)}
+  .loglines{margin-top:9px;max-height:170px;overflow:auto;background:var(--ink);color:#D8DCD2;border-radius:10px;padding:11px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.7}
+  .loglines div{white-space:pre-wrap;word-break:break-all}
+  .loglines .t{color:#8C9A86}
+
+  #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;font-size:12.5px;font-weight:600;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:88vw;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #toast.bad{background:var(--danger)}
+
+  footer{margin-top:26px;text-align:center;font-size:10.5px;color:var(--faint);line-height:1.8}
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="mark">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#FAD709" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 7h-9a5 5 0 0 0-5 5v0a5 5 0 0 0 5 5h9"/><path d="M17 4l3 3-3 3"/><path d="M4 17h4"/>
+      </svg>
+    </div>
+    <div class="htext">
+      <h1>Format <em>Forge</em></h1>
+      <p class="sub">手机上的万能格式转换器 · 全程离线</p>
+    </div>
+    <div class="badge" id="engineBadge"><span class="dot"></span><span>引擎就绪</span></div>
+  </header>
+
+  <section class="card">
+    <h2>01 / 添加文件<span class="n" id="fileCount">0</span></h2>
+    <div class="drop" id="drop">
+      <div class="ico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#1A1A18" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4"/><path d="M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+        </svg>
+      </div>
+      <strong>点这里选择文件</strong>
+      <span>可多选 · 视频 / 音频 / 图片<br>也可从相册或文件管理器「分享」到本 App</span>
+    </div>
+    <div class="hint" id="hint"></div>
+
+    <div class="queue-head">
+      <h2>待转换队列</h2>
+      <button class="linkbtn" id="clearBtn">清空</button>
+    </div>
+    <div class="filelist" id="filelist"><div class="empty">还没有文件，点上方添加</div></div>
+  </section>
+
+  <section class="card">
+    <h2>02 / 选择目标格式</h2>
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-group="video">视频</button>
+      <button class="tab" data-group="audio">音频</button>
+      <button class="tab" data-group="image">图片</button>
+    </div>
+    <input class="search" id="search" placeholder="搜索格式，例如 mp4、flac、webp…" autocomplete="off">
+    <div class="chips" id="chips"></div>
+    <p class="crossnote">跨类型也支持：视频可提取音频、抽取封面图；图片可生成视频。所有文件会转换成同一个目标格式。</p>
+
+    <div class="section-label">输出质量</div>
+    <div class="quality" id="quality"></div>
+
+    <div class="section-label">输出位置</div>
+    <div class="outrow"><div class="outpath" id="outpath">转换后点「保存到手机」导出</div></div>
+
+    <button class="start" id="startBtn" disabled><span id="startLabel">请先添加文件</span><span>→</span></button>
+  </section>
+
+  <section class="card">
+    <div class="toprow">
+      <h2>03 / 转换进度与结果</h2>
+      <div class="actions">
+        <button class="iconbtn" id="cancelBtn" disabled>停止</button>
+        <button class="iconbtn" id="clearJobs">清空</button>
+      </div>
+    </div>
+    <div class="jobs" id="jobs"><div class="empty">转换任务会显示在这里</div></div>
+    <details class="logbox" id="logbox">
+      <summary>运行日志</summary>
+      <div class="loglines" id="loglines"></div>
+    </details>
+  </section>
+
+  <footer>
+    Format Forge · 内置 FFmpeg 引擎，文件不离开你的手机<br>
+    视频 MP4 / WebM / MKV / MOV / AVI · 音频 MP3 / FLAC / WAV / Opus · 图片 PNG / JPG / WebP
+  </footer>
+</div>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+
+/* ---------------- 格式表（与桌面版一致，编码器按容器自动映射） ---------------- */
+const VIDEO = {
+  mp4:{label:'MP4',v:'libx264',a:'aac',args:['-pix_fmt','yuv420p','-movflags','+faststart']},
+  m4v:{label:'M4V',v:'libx264',a:'aac',args:['-pix_fmt','yuv420p']},
+  mov:{label:'MOV',v:'libx264',a:'aac',args:['-pix_fmt','yuv420p']},
+  webm:{label:'WebM',v:'libvpx-vp9',a:'libopus',args:['-row-mt','1']},
+  mkv:{label:'MKV',v:'libx264',a:'aac',args:['-pix_fmt','yuv420p']},
+  avi:{label:'AVI',v:'mpeg4',a:'libmp3lame',args:[]},
+  flv:{label:'FLV',v:'libx264',a:'aac',args:['-pix_fmt','yuv420p']},
+  wmv:{label:'WMV',v:'wmv2',a:'wmav2',args:[]},
+  mpg:{label:'MPG',v:'mpeg2video',a:'mp2',args:[]},
+  ts:{label:'TS',v:'libx264',a:'aac',args:['-f','mpegts','-pix_fmt','yuv420p']},
+  ogv:{label:'OGV',v:'libtheora',a:'libvorbis',args:[]},
+  gif:{label:'GIF 动图',special:'gif'}
+};
+const AUDIO = {
+  mp3:{label:'MP3',enc:'libmp3lame'}, wav:{label:'WAV',enc:'pcm_s16le'},
+  flac:{label:'FLAC',enc:'flac'}, aac:{label:'AAC',enc:'aac'}, m4a:{label:'M4A',enc:'aac'},
+  ogg:{label:'OGG',enc:'libvorbis'}, opus:{label:'Opus',enc:'libopus'},
+  wma:{label:'WMA',enc:'wmav2'}, ac3:{label:'AC3',enc:'ac3'},
+  aiff:{label:'AIFF',enc:'pcm_s16be'}, amr:{label:'AMR',enc:'libopencore_amrnb'}
+};
+const IMAGE = {
+  png:{label:'PNG',enc:'png'}, jpg:{label:'JPG',enc:'mjpeg'}, jpeg:{label:'JPEG',enc:'mjpeg'},
+  webp:{label:'WebP',enc:'libwebp'}, bmp:{label:'BMP',enc:'bmp'}, tiff:{label:'TIFF',enc:'tiff'},
+  tga:{label:'TGA',enc:'targa'}, gif:{label:'GIF',enc:'gif'}, ppm:{label:'PPM',enc:'ppm'}
+};
+const FORMATS = {video:VIDEO, audio:AUDIO, image:IMAGE};
+const QUALITY = {copy:{label:'极速',crf:null,ab:null,copy:true}, high:{label:'高质量',crf:18,ab:'320k'},
+                 normal:{label:'均衡',crf:23,ab:'192k'}, small:{label:'小体积',crf:28,ab:'128k'}};
+const QDESC = {copy:'不重编码，最快',high:'画质优先',normal:'推荐，清晰与体积平衡',small:'体积优先'};
+
+function targetEntry(f){ if(VIDEO[f])return{kind:'video',c:VIDEO[f]}; if(AUDIO[f])return{kind:'audio',c:AUDIO[f]}; if(IMAGE[f])return{kind:'image',c:IMAGE[f]}; return null; }
+function groupOf(f){ return FORMATS.video[f]?'video':FORMATS.audio[f]?'audio':'image'; }
+
+/** 构造 FFmpeg 参数数组；@INPUT@ / @OUTPUT@ 由原生层替换为真实路径 */
+function buildArgs(fmt, quality, meta){
+  const t = targetEntry(fmt);
+  if(!t) throw new Error('不支持的目标格式：'+fmt);
+  const q = QUALITY[quality] || QUALITY.normal;
+  const src = meta.kind || 'unknown';
+  const allowed = {video:['video','audio','image'],audio:['audio'],image:['image','video'],unknown:['video','audio','image']};
+  const N = {video:'视频',audio:'音频',image:'图片',unknown:'未知类型'};
+  if(!(allowed[src]||[]).includes(t.kind)) throw new Error('无法把「'+N[src]+'」转换为「'+N[t.kind]+'」');
+
+  const inputOpts = (src==='image' && t.kind==='video') ? ['-loop','1','-framerate','25'] : [];
+  const a = ['-hide_banner','-loglevel','error','-y', ...inputOpts, '-i','@INPUT@'];
+
+  if(q.copy && src===t.kind && src!=='image' && fmt!=='gif'){
+    a.push('-c','copy','-avoid_negative_ts','make_zero');
+    return finish(a);
+  }
+
+  function videoCodec(withAudio){
+    a.push('-c:v', t.c.v);
+    if(t.c.v==='libx264'||t.c.v==='libx265') a.push('-crf',String(q.crf),'-preset','medium');
+    else if(t.c.v==='libvpx-vp9') a.push('-crf',String(q.crf),'-b:v','0');
+    else if(t.c.v==='mpeg4') a.push('-q:v','4');
+    else if(t.c.v==='libtheora') a.push('-q:v','7');
+    if(withAudio) a.push('-c:a',t.c.a,'-b:a',q.ab);
+    a.push(...(t.c.args||[]));
+  }
+
+  if(t.kind==='video'){
+    if(t.c.special==='gif'){
+      a.push('-vf','fps=12,scale=480:-2:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a','-loop','0');
+    } else if(src==='image'){
+      videoCodec(false); a.push('-t','5');
+    } else {
+      videoCodec(true);
+    }
+  } else if(t.kind==='audio'){
+    if(src==='video') a.push('-vn');
+    a.push('-c:a',t.c.enc);
+    if(!['flac','pcm_s16le','pcm_s16be','pcm_s24le'].includes(t.c.enc)) a.push('-b:a',q.ab);
+    if(t.c.enc==='libmp3lame') a.push('-q:a','2');
+  } else if(t.kind==='image'){
+    if(src==='video') a.push('-ss','1');
+    a.push('-frames:v','1','-update','1','-c:v',t.c.enc);
+    if(t.c.enc==='mjpeg') a.push('-q:v','2');
+    if(t.c.enc==='libwebp') a.push('-quality','90');
+  }
+  return finish(a);
+  function finish(x){ x.push('@OUTPUT@'); return x; }
+}
+
+/* ---------------- 状态 ---------------- */
+let group='video', format='mp4', quality='normal';
+let queue=[], running=false, engineOK=false;
+const durations = {};   // jobId -> 源时长（秒）
+
+function toast(m,bad){ const t=$('#toast'); t.textContent=m; t.className='show'+(bad?' bad':''); clearTimeout(t._t); t._t=setTimeout(()=>t.className='',2500); }
+function log(m,isErr){ const b=$('#loglines'); const d=document.createElement('div'); const ts=new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  d.innerHTML='<span class="t">['+ts+']</span> <span></span>'; d.querySelector('span:last-child').textContent=m; if(isErr)d.style.color='#F0A28F';
+  b.appendChild(d); b.scrollTop=b.scrollHeight; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function metaText(m){ if(!m)return''; const b=[];
+  if(m.video&&m.video.width)b.push(m.video.width+'×'+m.video.height);
+  if(m.video&&m.video.codec)b.push(m.video.codec);
+  if(m.audio&&m.audio.codec)b.push(m.audio.codec);
+  if(m.duration){const s=Math.round(m.duration);b.push(Math.floor(s/60)+':'+String(s%60).padStart(2,'0'));}
+  if(m.size)b.push(fmtSize(m.size)); return b.join(' · ')||'已就绪'; }
+function fmtSize(b){ const u=['B','KB','MB','GB']; let i=0,n=Number(b)||0; while(n>=1024&&i<u.length-1){n/=1024;i++} return (i===0?n:n.toFixed(1))+' '+u[i]; }
+function extOf(n){ const i=String(n).lastIndexOf('.'); return i>0?String(n).slice(i+1).toLowerCase():''; }
+
+/* ---------------- 渲染 ---------------- */
+function renderChips(){
+  const q=($('#search').value||'').trim().toLowerCase(), box=$('#chips'); box.innerHTML='';
+  const list=Object.entries(FORMATS[group]).filter(([e,c])=>!q||e.includes(q)||c.label.toLowerCase().includes(q));
+  if(!list.length){box.innerHTML='<div class="empty" style="width:100%;padding:16px">没有匹配的格式</div>';return;}
+  list.forEach(([e,c])=>{ const b=document.createElement('button'); b.className='chip'+(e===format?' on':'');
+    b.innerHTML='<span>'+c.label+'</span><small>.'+e+'</small>';
+    b.onclick=()=>{ format=e; renderChips(); updateStart(); savePref(); }; box.appendChild(b); });
+}
+function renderQuality(){
+  const box=$('#quality'); box.innerHTML='';
+  Object.entries(QUALITY).forEach(([k,c])=>{ const b=document.createElement('div'); b.className='q'+(k===quality?' on':'');
+    b.innerHTML='<span class="radio"></span><span>'+c.label+'<small>'+QDESC[k]+'</small></span>';
+    b.onclick=()=>{quality=k;renderQuality();savePref();}; box.appendChild(b); });
+}
+function renderFiles(){
+  const box=$('#filelist'); $('#fileCount').textContent=queue.length;
+  if(!queue.length) box.innerHTML='<div class="empty">还没有文件，点上方添加</div>';
+  else { box.innerHTML=''; queue.forEach((f,i)=>{ const el=document.createElement('div'); el.className='file'; el.style.animationDelay=(i*35)+'ms';
+    const k=f.meta.kind||'unknown';
+    el.innerHTML='<div class="ftype '+k+'">'+(k==='video'?'VID':k==='audio'?'AUD':k==='image'?'IMG':'FILE')+'</div>'+
+      '<div class="finfo"><div class="fname">'+esc(f.name)+'</div><div class="fmeta">'+esc(metaText(f.meta))+'</div></div>'+
+      '<button class="rm" title="移除">×</button>';
+    el.querySelector('.rm').onclick=()=>removeFile(f.id); box.appendChild(el); }); }
+  updateStart();
+  const webm=queue.find(f=>extOf(f.name)==='webm');
+  const h=$('#hint');
+  if(webm){ h.innerHTML='<b>检测到 WebM 文件</b> —— 已推荐 <b>MP4（H.264 + AAC）</b>，兼容性最佳，几乎所有播放器都能放。'; h.classList.add('show'); }
+  else if(queue.length){ h.innerHTML='<b>'+queue.length+' 个文件已就绪</b> —— 选好目标格式，点「开始转换」即可批量处理。'; h.classList.add('show'); }
+  else h.classList.remove('show');
+}
+function updateStart(){
+  const n=queue.length;
+  $('#startBtn').disabled=!engineOK||!n||running;
+  $('#startLabel').textContent=running?'转换中…':!engineOK?'引擎未就绪':n?'开始转换 '+n+' 个文件 → .'+format:'请先添加文件';
+  $('#cancelBtn').disabled=!running;
+}
+function savePref(){ try{localStorage.setItem('ff_pref',JSON.stringify({format,quality}));}catch(e){} }
+function loadPref(){ try{const p=JSON.parse(localStorage.getItem('ff_pref')||'{}'); if(p.format&&targetEntry(p.format)){format=p.format;group=groupOf(format);} if(p.quality&&QUALITY[p.quality])quality=p.quality;}catch(e){} }
+
+function jobEl(id,name,target){
+  const box=$('#jobs'); box.querySelector('.empty')?.remove();
+  let el=document.getElementById('job_'+id);
+  if(!el){ el=document.createElement('div'); el.className='job'; el.id='job_'+id;
+    el.innerHTML='<div class="jrow"><span class="jname"></span><span class="jarrow">→</span><span class="jtarget"></span><span class="jstate"></span></div>'+
+                 '<div class="jbar"><i></i></div><div class="jfoot"><span class="jnote"></span><span class="jextra"></span></div>';
+    box.insertBefore(el,box.firstChild); }
+  if(name)el.querySelector('.jname').textContent=name;
+  if(target)el.querySelector('.jtarget').textContent='.'+target;
+  return el;
+}
+
+/* ---------------- 原生桥接 ---------------- */
+function bridge(){ return window.Android; }
+function removeFile(id){ queue=queue.filter(f=>f.id!==id); renderFiles(); try{bridge().removeFile(id);}catch(e){} }
+
+function startConvert(){
+  if(!engineOK||!queue.length)return;
+  const jobs=[];
+  for(const f of queue){
+    try{
+      const args=buildArgs(format,quality,f.meta||{kind:'unknown'});
+      const dot=f.name.lastIndexOf('.'); const base=dot>0?f.name.slice(0,dot):f.name;
+      jobs.push({id:f.id,args,outputName:base+'.'+format,duration:f.meta&&f.meta.duration?f.meta.duration:0});
+      durations[f.id]=f.meta&&f.meta.duration?f.meta.duration:0;
+    }catch(e){ toast(f.name+'：'+e.message,true); log(f.name+' 跳过：'+e.message,true); }
+  }
+  if(!jobs.length){toast('没有可转换的文件',true);return;}
+  running=true; updateStart();
+  try{ bridge().convert(JSON.stringify(jobs)); log('启动转换：'+jobs.length+' 个文件 → .'+format); }
+  catch(e){ running=false; updateStart(); toast('启动失败：'+e.message,true); }
+}
+
+/* ---- 原生回调（由 MainActivity 通过 evaluateJavascript 调用） ---- */
+window.onImportStart = function(n){ log('正在导入 '+n+' 个文件…'); toast('正在导入文件…'); };
+window.onFilesPicked = function(arr){
+  let ok=0;
+  for(const f of (arr||[])){
+    if(f.error){ log('导入失败：'+f.error,true); toast('导入失败：'+f.error,true); continue; }
+    queue.push(f); ok++;
+    if(queue.length===1 && f.recommend && targetEntry(f.recommend)){
+      format=f.recommend; group=groupOf(format);
+      $$('#tabs .tab').forEach(t=>t.classList.toggle('on',t.dataset.group===group));
+      renderChips();
+    }
+    log('已添加：'+f.name+' ('+f.sizeText+')');
+  }
+  renderFiles();
+  if(ok)toast('已添加 '+ok+' 个文件');
+};
+window.onBatchStart = function(n){ log('批次开始，共 '+n+' 个任务'); $('#jobs').querySelector('.empty')?.remove(); };
+window.onBatchError = function(msg){ running=false; updateStart(); log('批次错误：'+msg,true); toast(msg,true); };
+window.onJobStart = function(id,output){
+  const f=queue.find(x=>x.id===id); const el=jobEl(id,f?f.name:id,format);
+  el.className='job'; el.querySelector('.jstate').className='jstate'; el.querySelector('.jstate').textContent='转换中 · 0%';
+  el.querySelector('.jbar').classList.remove('ok'); el.querySelector('.jbar i').style.width='0%';
+  el.querySelector('.jnote').textContent='输出：'+output; el.querySelector('.jextra').innerHTML='';
+  el.querySelector('.jlog')?.remove();
+  log('开始：'+(f?f.name:id)+' → .'+format);
+};
+window.onJobProgress = function(id,sec,speed){
+  const el=jobEl(id); const total=durations[id]||0;
+  let t=sec; if(total>0&&t>total*50)t=t/1000;   // 兼容不同版本的时间单位
+  const pct=total>0?Math.max(0,Math.min(99,Math.round(t/total*100))):0;
+  el.querySelector('.jbar i').style.width=pct+'%';
+  const st=el.querySelector('.jstate'); st.textContent='转换中 · '+pct+'%';
+  if(speed>0)el.querySelector('.jnote').textContent='编码速度 '+speed.toFixed(2)+'x';
+};
+window.onJobDone = function(id,name,size,sizeText){
+  const el=jobEl(id); el.classList.add('done'); el.classList.remove('err');
+  el.querySelector('.jstate').className='jstate ok'; el.querySelector('.jstate').textContent='✓ 已完成';
+  el.querySelector('.jbar').classList.add('ok'); el.querySelector('.jbar i').style.width='100%';
+  el.querySelector('.jnote').textContent=name+' · '+sizeText;
+  el.querySelector('.jextra').innerHTML='<button class="dl" data-name="'+esc(name)+'">↓ 保存到手机</button>';
+  el.querySelector('.dl').onclick=function(){ try{bridge().exportFile(this.dataset.name);}catch(e){toast(e.message,true);} };
+  el.querySelector('.jlog')?.remove();
+  log('完成：'+name+' ('+sizeText+')');
+};
+window.onJobError = function(id,msg){
+  const el=jobEl(id); el.classList.add('err'); el.classList.remove('done');
+  el.querySelector('.jstate').className='jstate bad'; el.querySelector('.jstate').textContent='✕ 失败';
+  let l=el.querySelector('.jlog'); if(!l){l=document.createElement('div');l.className='jlog';el.appendChild(l);} l.textContent=msg;
+  el.querySelector('.jextra').innerHTML='';
+  log('失败：'+msg,true); toast('转换失败',true);
+};
+window.onBatchDone = function(cancelled){
+  running=false; updateStart();
+  log(cancelled?'批次已停止':'全部任务处理完毕');
+  if(!cancelled)toast('全部完成，点「保存到手机」导出');
+};
+window.onExportDone = function(ok,name,text){ log((ok?'导出成功：':'导出失败：')+name+' — '+text,!ok); };
+
+/* ---------------- 初始化 ---------------- */
+function bind(){
+  $('#drop').onclick=()=>{ try{bridge().pickFiles();}catch(e){toast('无法打开文件选择器',true);} };
+  $$('#tabs .tab').forEach(t=>t.onclick=()=>{ group=t.dataset.group; $$('#tabs .tab').forEach(x=>x.classList.toggle('on',x===t)); $('#search').value=''; renderChips(); });
+  $('#search').oninput=renderChips;
+  $('#clearBtn').onclick=()=>{ queue.forEach(f=>{try{bridge().removeFile(f.id);}catch(e){}}); queue=[]; renderFiles(); };
+  $('#startBtn').onclick=startConvert;
+  $('#cancelBtn').onclick=()=>{ try{bridge().cancel();}catch(e){} log('已请求停止'); };
+  $('#clearJobs').onclick=()=>{ $('#jobs').innerHTML='<div class="empty">转换任务会显示在这里</div>'; $('#loglines').innerHTML=''; try{bridge().clearOutputs();}catch(e){} };
+}
+function init(retry){
+  try{
+    const info=JSON.parse(bridge().getEngineInfo());
+    if(!info.ok)throw new Error(info.error||'引擎不可用');
+    engineOK=true;
+    $('#engineBadge').innerHTML='<span class="dot"></span><span>FFmpeg '+info.engineShort+'</span>';
+    log('引擎就绪：'+info.engine+' · ABI '+info.abi+' · Android '+info.android);
+  }catch(e){
+    if(retry<12){ setTimeout(()=>init(retry+1),180); return; }
+    engineOK=false; $('#engineBadge').innerHTML='<span class="dot" style="background:#C4553F"></span><span>引擎未就绪</span>';
+    log('引擎初始化失败：'+e.message,true);
+  }
+  loadPref();
+  $$('#tabs .tab').forEach(t=>t.classList.toggle('on',t.dataset.group===group));
+  renderChips(); renderQuality(); renderFiles(); bind();
+}
+init(0);
+</script>
+</body>
+</html>
