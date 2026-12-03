@@ -264,6 +264,13 @@ public class MainActivity extends Activity {
         lastProgressAt = 0;
         callJs("window.onJobStart(" + q(job.id) + "," + q(job.output.getName()) + ")");
 
+        if (job.input == null || !job.input.exists() || job.input.length() == 0) {
+            callJs("window.onJobError(" + q(job.id) + ","
+                    + q("读取到 0 字节或源文件已丢失，请重新添加文件") + ")");
+            runNext();
+            return;
+        }
+
         final List<String> full = new ArrayList<>();
         for (String a : job.args) {
             if ("@INPUT@".equals(a)) full.add(job.input.getAbsolutePath());
@@ -271,11 +278,24 @@ public class MainActivity extends Activity {
             else full.add(a);
         }
 
+        // 回传完整命令与输入信息，失败时用户可直接看到诊断依据
+        StringBuilder cmd = new StringBuilder("ffmpeg");
+        for (String p : full) {
+            cmd.append(' ');
+            if (p.indexOf(' ') >= 0) cmd.append('"').append(p).append('"');
+            else cmd.append(p);
+        }
+        callJs("window.onJobCommand(" + q(job.id) + "," + q(cmd.toString()) + ")");
+        callJs("window.onJobInput(" + q(job.id) + "," + job.input.length() + ","
+                + q(job.input.getName()) + ")");
+
         try {
             FFmpegKit.executeWithArgumentsAsync(full.toArray(new String[0]),
                     session -> {
                         boolean ok = false;
+                        String rcText = "unknown";
                         try {
+                            rcText = String.valueOf(session.getReturnCode());
                             ok = ReturnCode.isSuccess(session.getReturnCode())
                                     && job.output.exists() && job.output.length() > 0 && !cancelled;
                         } catch (Exception ignored) {}
@@ -283,7 +303,7 @@ public class MainActivity extends Activity {
                             callJs("window.onJobDone(" + q(job.id) + "," + q(job.output.getName())
                                     + "," + job.output.length() + "," + q(humanSize(job.output.length())) + ")");
                         } else {
-                            String msg = cancelled ? "已取消" : lastError();
+                            String msg = cancelled ? "已取消" : lastError(rcText);
                             callJs("window.onJobError(" + q(job.id) + "," + q(msg) + ")");
                             if (job.output.exists() && job.output.length() == 0) {
                                 try { job.output.delete(); } catch (Exception ignored) {}
@@ -295,7 +315,7 @@ public class MainActivity extends Activity {
                         try {
                             synchronized (recentLogs) {
                                 recentLogs.add(String.valueOf(log));
-                                if (recentLogs.size() > 25) recentLogs.remove(0);
+                                if (recentLogs.size() > 200) recentLogs.remove(0);
                             }
                         } catch (Exception ignored) {}
                     },
@@ -313,14 +333,51 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String lastError() {
+    /** 把 ffmpeg-kit 的 Log{...} 对象转成可读文本，并补上中文诊断 */
+    private String lastError(String rcText) {
         synchronized (recentLogs) {
+            List<String> picked = new ArrayList<>();
+            for (String raw : recentLogs) {
+                String m = extractMessage(raw);
+                if (m.isEmpty() || picked.contains(m)) continue;
+                picked.add(m);
+            }
             StringBuilder sb = new StringBuilder();
-            int from = Math.max(0, recentLogs.size() - 4);
-            for (int i = from; i < recentLogs.size(); i++) sb.append(recentLogs.get(i)).append(' ');
-            String s = sb.toString().trim();
-            return s.isEmpty() ? "转换失败（可能是格式或编码器不受支持）" : s.substring(0, Math.min(400, s.length()));
+            int from = Math.max(0, picked.size() - 6);
+            for (int i = from; i < picked.size(); i++) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(picked.get(i));
+            }
+            String core = sb.toString().trim();
+            if (core.isEmpty()) core = "FFmpeg 未产生有效输出（返回码 " + rcText + "）";
+            String hint = translate(core);
+            return hint.isEmpty() ? core : core + "\n" + hint;
         }
+    }
+
+    private static String extractMessage(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        int i = s.indexOf("message='");
+        if (i >= 0) {
+            int start = i + "message='".length();
+            int end = s.lastIndexOf('\'');
+            if (end > start) return s.substring(start, end).trim();
+        }
+        return s.startsWith("Log{") ? "" : s;
+    }
+
+    private static String translate(String core) {
+        String s = core.toLowerCase(Locale.ROOT);
+        if (s.contains("does not contain any stream") || s.contains("matches no streams"))
+            return "诊断：源文件里没有目标格式所需的流（例如把纯音频转成视频、把无音轨的视频提取成 MP3）。";
+        if (s.contains("cannot determine format of input stream") || s.contains("error marking filters"))
+            return "诊断：输入流到结束都没解出任何帧，多为内嵌封面被当成视频流或源文件损坏。新版已加显式流映射，请重试。";
+        if (s.contains("invalid data found") || s.contains("moov atom not found") || s.contains("ebml header"))
+            return "诊断：文件头不是可识别的媒体格式，常见于加密格式（ncm / qmc / kgm）、未下载完整或已损坏。";
+        if (s.contains("unknown encoder") || s.contains("encoder not found"))
+            return "诊断：该编码器在当前构建里不可用，请改用 MP4 / MP3 / PNG。";
+        return "";
     }
 
     // ------------------------------------------------------------ 文件导入
@@ -348,25 +405,98 @@ public class MainActivity extends Activity {
         String id = UUID.randomUUID().toString().substring(0, 12);
         File dir = new File(getFilesDir(), "inbox");
         if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建导入目录");
-        File dest = new File(dir, id + "_" + name);
 
+        // 内部文件用纯 ASCII 无空格名，规避路径边界情况；显示名仍保留用户原名
+        String ex = ext(name).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        if (ex.isEmpty()) ex = "bin";
+        File dest = new File(dir, "in_" + id + "." + ex);
+
+        long copied = 0;
         try (InputStream in = getContentResolver().openInputStream(uri);
              OutputStream out = new FileOutputStream(dest)) {
-            if (in == null) throw new Exception("无法读取所选文件");
+            if (in == null) throw new Exception("无法读取所选文件（可能是权限或云文件未下载）");
             byte[] buf = new byte[64 * 1024];
             int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); copied += n; }
+            out.flush();
+        }
+        if (copied == 0) {
+            try { dest.delete(); } catch (Exception ignored) {}
+            throw new Exception("读取到 0 字节：文件可能未下载到本机、无读取权限，或是加密格式");
         }
 
-        JSONObject meta = probe(dest, name);
+        String magic = sniff(dest, ex);
+        JSONObject meta = probe(dest, name, magic);
         JSONObject o = new JSONObject();
         o.put("id", id);
         o.put("name", name);
-        o.put("size", dest.length());
-        o.put("sizeText", humanSize(dest.length()));
+        o.put("size", copied);
+        o.put("sizeText", humanSize(copied));
         o.put("meta", meta);
+        o.put("magic", magic);
         o.put("recommend", recommend(ext(name)));
+        String warn = meta.optString("warning", "");
+        if (!warn.isEmpty()) o.put("warning", warn);
         return o;
+    }
+
+    /** 读文件头识别真实格式，避免「扩展名骗人」和带封面的音频被误判 */
+    private static String sniff(File f, String fallback) {
+        byte[] b = new byte[16];
+        int n = 0;
+        try (InputStream in = new java.io.FileInputStream(f)) { n = in.read(b); }
+        catch (Exception ignored) {}
+        if (n < 4) return "unknown";
+
+        StringBuilder hex = new StringBuilder();
+        for (int i = 0; i < Math.min(8, n); i++) hex.append(String.format(Locale.ROOT, "%02X", b[i] & 0xFF));
+        String h = hex.toString();
+        String head = new String(b, 0, Math.min(n, 12), java.nio.charset.StandardCharsets.ISO_8859_1);
+
+        if (head.startsWith("CTENFDAM") || head.startsWith("QTag")
+                || head.startsWith("KGM") || head.startsWith("kgm")) return "encrypted";
+        if (head.startsWith("ID3") || h.startsWith("FFFB") || h.startsWith("FFF3") || h.startsWith("FFF2")) return "mp3";
+        if (head.startsWith("fLaC")) return "flac";
+        if (head.startsWith("RIFF") && n > 11 && "WAVE".equals(head.substring(8, 12))) return "wav";
+        if (head.startsWith("RIFF") && n > 11 && "AVI ".equals(head.substring(8, 12))) return "avi";
+        if (head.startsWith("OggS")) return "ogg";
+        if (n > 8 && "ftyp".equals(head.substring(4, 8))) return "mp4";
+        if (h.startsWith("1A45DFA3")) return "webm";
+        if (h.startsWith("89504E47")) return "png";
+        if (h.startsWith("FFD8FF")) return "jpeg";
+        if (head.startsWith("GIF8")) return "gif";
+        if (head.startsWith("BM")) return "bmp";
+        if (h.startsWith("49492A00") || h.startsWith("4D4D002A")) return "tiff";
+        if (h.startsWith("3026B275")) return "asf";
+        if (n > 11 && "WEBP".equals(head.substring(8, 12))) return "webp";
+        // 无明确 magic（如 WMA/AIFF 变体）时退回扩展名
+        return fallback == null || fallback.isEmpty() ? "unknown" : fallback;
+    }
+
+    private static String kindOfExt(String e) {
+        if (VIDEO_EXT.contains(e)) return "video";
+        if (AUDIO_EXT.contains(e)) return "audio";
+        if (IMAGE_EXT.contains(e)) return "image";
+        return "unknown";
+    }
+
+    private static String kindOfMagic(String magic) {
+        if (magic == null) return "unknown";
+        switch (magic) {
+            case "mp3": case "flac": case "wav": case "ogg": case "wma":
+            case "m4a": case "aac": case "aiff": case "amr": case "opus":
+                return "audio";
+            case "png": case "jpeg": case "jpg": case "gif": case "bmp":
+            case "tiff": case "tif": case "webp": case "tga": case "ppm":
+                return "image";
+            case "webm": case "mkv": case "avi": case "asf": case "wmv":
+            case "mpg": case "mpeg": case "ts": case "flv": case "mov":
+                return "video";
+            case "encrypted":
+                return "unknown";
+            default:
+                return "unknown";   // mp4 容器可能是纯音频也可能是视频，交给扩展名/MMR
+        }
     }
 
     private String queryDisplayName(Uri uri) {
@@ -387,17 +517,29 @@ public class MainActivity extends Activity {
         return name;
     }
 
-    /** 用 Android 系统 API 探测，零第三方依赖 */
-    private JSONObject probe(File f, String name) {
+    /** 以「扩展名 + 文件头」判定类型；MMR 只补充时长/分辨率，不再改变 kind。
+     *  旧版会把带内嵌封面的 MP3 误判成 video，导致命令走错分支。 */
+    private JSONObject probe(File f, String name, String magic) {
         JSONObject m = new JSONObject();
         String e = ext(name).toLowerCase(Locale.ROOT);
-        String kind = VIDEO_EXT.contains(e) ? "video" : AUDIO_EXT.contains(e) ? "audio"
-                : IMAGE_EXT.contains(e) ? "image" : "unknown";
+        String kind = kindOfExt(e);
+        String mk = kindOfMagic(magic);
+        if (!"unknown".equals(mk)) kind = mk;
+
+        boolean encrypted = "encrypted".equals(magic);
+        boolean unrecognized = "unknown".equals(magic) && "unknown".equals(kindOfExt(e));
+
         try {
             m.put("kind", kind);
             m.put("size", f.length());
             m.put("duration", 0);
-            m.put("format", e);
+            m.put("format", encrypted ? magic : (e.isEmpty() ? magic : e));
+            if (encrypted) {
+                m.put("blocked", true);
+                m.put("warning", "这是加密/专有音乐格式（ncm / qmc / kgm 等），FFmpeg 无法解码，请先在对应 App 里导出为 MP3 或 FLAC");
+            } else if (unrecognized) {
+                m.put("warning", "文件头无法识别为常见媒体格式，可能未下载完整或已损坏");
+            }
         } catch (Exception ignored) {}
 
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
@@ -410,18 +552,24 @@ public class MainActivity extends Activity {
             String w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
             String mime = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE);
-            if (w != null && h != null && !"null".equals(w) && !"null".equals(h)) {
-                JSONObject v = new JSONObject();
-                v.put("width", Integer.parseInt(w));
-                v.put("height", Integer.parseInt(h));
-                v.put("codec", mime != null && mime.contains("/") ? mime.split("/")[1].toUpperCase(Locale.ROOT) : e.toUpperCase(Locale.ROOT));
-                m.put("video", v);
-                m.put("kind", "video");
-            } else if (dur != null && !"null".equals(dur) && !"image".equals(kind)) {
-                JSONObject a = new JSONObject();
-                a.put("codec", mime != null && mime.contains("/") ? mime.split("/")[1].toUpperCase(Locale.ROOT) : e.toUpperCase(Locale.ROOT));
-                m.put("audio", a);
-                m.put("kind", "audio");
+            String codec = mime != null && mime.contains("/")
+                    ? mime.split("/")[1].toUpperCase(Locale.ROOT)
+                    : (e.isEmpty() ? String.valueOf(magic).toUpperCase(Locale.ROOT) : e.toUpperCase(Locale.ROOT));
+            if (w != null && h != null && !"null".equals(w) && !"null".equals(h) && !"audio".equals(kind)) {
+                try {
+                    JSONObject v = new JSONObject();
+                    v.put("width", Integer.parseInt(w));
+                    v.put("height", Integer.parseInt(h));
+                    v.put("codec", codec);
+                    m.put("video", v);
+                } catch (Exception ignored) {}
+            }
+            if (!"image".equals(kind)) {
+                try {
+                    JSONObject a = new JSONObject();
+                    a.put("codec", codec);
+                    m.put("audio", a);
+                } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {
             if ("image".equals(kind)) {
@@ -456,7 +604,8 @@ public class MainActivity extends Activity {
     private File findInput(String id) {
         File dir = new File(getFilesDir(), "inbox");
         File[] fs = dir.listFiles();
-        if (fs != null) for (File f : fs) if (f.getName().startsWith(id + "_")) return f;
+        if (fs != null) for (File f : fs)
+            if (f.getName().startsWith("in_" + id + ".") || f.getName().startsWith(id + "_")) return f;
         return null;
     }
 

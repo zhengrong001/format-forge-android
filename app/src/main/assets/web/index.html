@@ -36,7 +36,9 @@
   .badge{
     margin-left:auto;display:inline-flex;align-items:center;gap:6px;background:var(--card);
     border:1px solid var(--line);border-radius:999px;padding:7px 10px;font-size:10.5px;font-weight:700;
-    white-space:nowrap;flex:none;max-width:118px;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;flex:none;
+  }
+  .badge span:not(.dot){min-width:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px #3f856122}
 
@@ -122,7 +124,8 @@
   .jbar.ok i{background:var(--ok)}
   .jfoot{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11px;color:var(--muted);gap:9px;flex-wrap:wrap}
   .dl{display:inline-flex;align-items:center;gap:5px;background:var(--ink);color:#fff;border:none;padding:10px 15px;border-radius:10px;font-size:12px;font-weight:700;min-height:38px}
-  .jlog{margin-top:9px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;color:var(--danger);background:#fff;border-radius:8px;padding:9px 10px;word-break:break-all;line-height:1.5;max-height:110px;overflow:auto}
+  .jlog{margin-top:9px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;color:var(--danger);background:#fff;border-radius:8px;padding:9px 10px;word-break:break-all;line-height:1.5;max-height:150px;overflow:auto;white-space:pre-wrap}
+  .jlog .advice{display:block;margin-top:7px;padding-top:7px;border-top:1px dashed #EBCFC8;color:#8A6A3A;font-family:inherit}
   .logbox{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
   .logbox summary{font-size:11.5px;font-weight:700;color:var(--muted);list-style:none;padding:6px 0}
   .logbox summary::-webkit-details-marker{display:none}
@@ -256,29 +259,45 @@ const QUALITY = {copy:{label:'极速',crf:null,ab:null,copy:true}, high:{label:'
                  normal:{label:'均衡',crf:23,ab:'192k'}, small:{label:'小体积',crf:28,ab:'128k'}};
 const QDESC = {copy:'不重编码，最快',high:'画质优先',normal:'推荐，清晰与体积平衡',small:'体积优先'};
 
-function targetEntry(f){ if(VIDEO[f])return{kind:'video',c:VIDEO[f]}; if(AUDIO[f])return{kind:'audio',c:AUDIO[f]}; if(IMAGE[f])return{kind:'image',c:IMAGE[f]}; return null; }
+function targetEntry(f, grp){
+  if(grp==='image' && IMAGE[f]) return {kind:'image',c:IMAGE[f]};
+  if(grp==='audio' && AUDIO[f]) return {kind:'audio',c:AUDIO[f]};
+  if(VIDEO[f])return{kind:'video',c:VIDEO[f]};
+  if(AUDIO[f])return{kind:'audio',c:AUDIO[f]};
+  if(IMAGE[f])return{kind:'image',c:IMAGE[f]};
+  return null;
+}
 function groupOf(f){ return FORMATS.video[f]?'video':FORMATS.audio[f]?'audio':'image'; }
 
-/** 构造 FFmpeg 参数数组；@INPUT@ / @OUTPUT@ 由原生层替换为真实路径 */
-function buildArgs(fmt, quality, meta){
-  const t = targetEntry(fmt);
+/** 构造 FFmpeg 参数数组；@INPUT@ / @OUTPUT@ 由原生层替换为真实路径
+ *  关键：所有输出都显式 -map 指定流，避免内嵌封面/附件流被当成主视频流，
+ *  从而触发 "Cannot determine format of input stream 0:0 after EOF"。 */
+function buildArgs(fmt, quality, meta, grp){
+  const t = targetEntry(fmt, grp || groupOf(fmt));
   if(!t) throw new Error('不支持的目标格式：'+fmt);
   const q = QUALITY[quality] || QUALITY.normal;
   const src = meta.kind || 'unknown';
-  const allowed = {video:['video','audio','image'],audio:['audio'],image:['image','video'],unknown:['video','audio','image']};
+  const allowed = {video:['video','audio','image'],audio:['audio','video'],image:['image','video'],unknown:['video','audio','image']};
   const N = {video:'视频',audio:'音频',image:'图片',unknown:'未知类型'};
   if(!(allowed[src]||[]).includes(t.kind)) throw new Error('无法把「'+N[src]+'」转换为「'+N[t.kind]+'」');
 
-  const inputOpts = (src==='image' && t.kind==='video') ? ['-loop','1','-framerate','25'] : [];
-  const a = ['-hide_banner','-loglevel','error','-y', ...inputOpts, '-i','@INPUT@'];
+  const a = ['-hide_banner','-nostdin','-loglevel','warning','-y',
+             '-probesize','10M','-analyzeduration','10M'];
+  const imageToVideo = (src==='image' && t.kind==='video');
+  if(imageToVideo) a.push('-loop','1','-framerate','25');
+  a.push('-i','@INPUT@');
 
+  // 极速：流复制，按目标类型明确映射，避免把视频流塞进音频容器
   if(q.copy && src===t.kind && src!=='image' && fmt!=='gif'){
+    if(t.kind==='audio') a.push('-map','0:a:0'); else a.push('-map','0');
     a.push('-c','copy','-avoid_negative_ts','make_zero');
     return finish(a);
   }
 
   function videoCodec(withAudio){
-    a.push('-c:v', t.c.v);
+    a.push('-map','0:v:0');
+    if(withAudio) a.push('-map','0:a:0?'); else a.push('-an');
+    a.push('-sn','-dn','-c:v', t.c.v);
     if(t.c.v==='libx264'||t.c.v==='libx265') a.push('-crf',String(q.crf),'-preset','medium');
     else if(t.c.v==='libvpx-vp9') a.push('-crf',String(q.crf),'-b:v','0');
     else if(t.c.v==='mpeg4') a.push('-q:v','4');
@@ -289,20 +308,27 @@ function buildArgs(fmt, quality, meta){
 
   if(t.kind==='video'){
     if(t.c.special==='gif'){
-      a.push('-vf','fps=12,scale=480:-2:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a','-loop','0');
-    } else if(src==='image'){
+      a.push('-map','0:v:0','-an','-sn','-dn','-vf',
+             'fps=12,scale=480:-2:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a',
+             '-loop','0');
+    } else if(imageToVideo){
       videoCodec(false); a.push('-t','5');
+      if(!(t.c.args||[]).includes('-pix_fmt')) a.push('-pix_fmt','yuv420p');
     } else {
       videoCodec(true);
     }
   } else if(t.kind==='audio'){
-    if(src==='video') a.push('-vn');
-    a.push('-c:a',t.c.enc);
-    if(!['flac','pcm_s16le','pcm_s16be','pcm_s24le'].includes(t.c.enc)) a.push('-b:a',q.ab);
-    if(t.c.enc==='libmp3lame') a.push('-q:a','2');
+    a.push('-map','0:a:0','-vn','-sn','-dn','-c:a',t.c.enc);
+    const lossless = ['flac','pcm_s16le','pcm_s16be','pcm_s24le'].includes(t.c.enc);
+    if(!lossless){
+      // libmp3lame 的 -q:a 与 -b:a 互斥，二选一；AMR 有采样率/声道硬性限制
+      if(t.c.enc==='libmp3lame') a.push('-q:a','2');
+      else if(t.c.enc==='libopencore_amrnb') a.push('-ar','8000','-ac','1','-b:a','12.2k');
+      else a.push('-b:a',q.ab);
+    }
   } else if(t.kind==='image'){
-    if(src==='video') a.push('-ss','1');
-    a.push('-frames:v','1','-update','1','-c:v',t.c.enc);
+    // 不再用 -ss 1：短视频/单帧图片会抽不到任何帧
+    a.push('-map','0:v:0','-an','-sn','-dn','-frames:v','1','-update','1','-c:v',t.c.enc);
     if(t.c.enc==='mjpeg') a.push('-q:v','2');
     if(t.c.enc==='libwebp') a.push('-quality','90');
   }
@@ -390,7 +416,11 @@ function startConvert(){
   const jobs=[];
   for(const f of queue){
     try{
-      const args=buildArgs(format,quality,f.meta||{kind:'unknown'});
+      if(f.meta && f.meta.blocked){
+        const w=f.meta.warning||'该文件格式不受支持';
+        toast(f.name+'：'+w,true); log(f.name+' 跳过：'+w,true); continue;
+      }
+      const args=buildArgs(format,quality,f.meta||{kind:'unknown'},group);
       const dot=f.name.lastIndexOf('.'); const base=dot>0?f.name.slice(0,dot):f.name;
       jobs.push({id:f.id,args,outputName:base+'.'+format,duration:f.meta&&f.meta.duration?f.meta.duration:0});
       durations[f.id]=f.meta&&f.meta.duration?f.meta.duration:0;
@@ -414,13 +444,29 @@ window.onFilesPicked = function(arr){
       $$('#tabs .tab').forEach(t=>t.classList.toggle('on',t.dataset.group===group));
       renderChips();
     }
-    log('已添加：'+f.name+' ('+f.sizeText+')');
+    log('已添加：'+f.name+' ('+f.sizeText+')'+(f.magic?' · 识别为 '+f.magic:''));
+    if(f.warning){ log('注意：'+f.name+' — '+f.warning,true); toast(f.warning,true); }
   }
   renderFiles();
   if(ok)toast('已添加 '+ok+' 个文件');
 };
 window.onBatchStart = function(n){ log('批次开始，共 '+n+' 个任务'); $('#jobs').querySelector('.empty')?.remove(); };
 window.onBatchError = function(msg){ running=false; updateStart(); log('批次错误：'+msg,true); toast(msg,true); };
+/* 原生层回传完整 FFmpeg 命令与输入信息，便于失败时定位 */
+window.onJobCommand = function(id,cmd){ log('命令：'+cmd); };
+window.onJobInput = function(id,size,internal){ log('输入：'+internal+' ('+fmtSize(size)+')'); };
+function advice(m){
+  const s=String(m||'').toLowerCase();
+  if(s.includes('does not contain any stream')||s.includes('matches no streams')||s.includes('no audio stream'))
+    return '源文件里没有找到目标所需的流。目标选的是音频时，请确认源文件本身带音轨；选视频时请确认它不是纯音频文件。';
+  if(s.includes('invalid data')||s.includes('cannot determine format')||s.includes('error marking filters')||s.includes('0 字节')||s.includes('无法识别'))
+    return '源文件无法被解码：常见于加密/专有格式（音乐 App 的 ncm / qmc / kgm）、网盘里未下载完的文件，或文件本身损坏。请用系统播放器确认能正常打开，再重新添加。';
+  if(s.includes('unknown encoder')||s.includes('encoder not found'))
+    return '此格式所需的编码器在当前版本不可用，换 MP4 / MP3 / PNG 这类常见格式试试。';
+  if(s.includes('permission')||s.includes('no such file')||s.includes('denied'))
+    return '文件读取失败，请重新添加一次文件。';
+  return '可展开下方「运行日志」查看完整命令与 FFmpeg 原始输出，把日志截图发我即可继续定位。';
+}
 window.onJobStart = function(id,output){
   const f=queue.find(x=>x.id===id); const el=jobEl(id,f?f.name:id,format);
   el.className='job'; el.querySelector('.jstate').className='jstate'; el.querySelector('.jstate').textContent='转换中 · 0%';
@@ -450,8 +496,12 @@ window.onJobDone = function(id,name,size,sizeText){
 window.onJobError = function(id,msg){
   const el=jobEl(id); el.classList.add('err'); el.classList.remove('done');
   el.querySelector('.jstate').className='jstate bad'; el.querySelector('.jstate').textContent='✕ 失败';
-  let l=el.querySelector('.jlog'); if(!l){l=document.createElement('div');l.className='jlog';el.appendChild(l);} l.textContent=msg;
+  let l=el.querySelector('.jlog'); if(!l){l=document.createElement('div');l.className='jlog';el.appendChild(l);}
+  l.innerHTML='<span></span><span class="advice"></span>';
+  l.querySelector('span').textContent=msg;
+  l.querySelector('.advice').textContent='建议：'+advice(msg);
   el.querySelector('.jextra').innerHTML='';
+  $('#logbox').open=true;
   log('失败：'+msg,true); toast('转换失败',true);
 };
 window.onBatchDone = function(cancelled){

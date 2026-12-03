@@ -45,8 +45,8 @@ MP4 输出带 `+faststart` 和 `yuv420p`，兼容性最好。4 档质量：极�
 │  WebView（assets/web/index.html）     │  米白纸感界面、格式表、命令构造
 │  ↕ JavascriptInterface "Android"     │
 ├─────────────────────────────────────┤
-│  MainActivity.java（纯 Android SDK）  │  SAF 文件选择、MediaMetadataRetriever
-│                                       │  探测、串行任务队列、导出到手机
+│  MainActivity.java（纯 Android SDK）  │  SAF 文件选择、文件头识别 + 元数据探测
+│                                       │  串行任务队列、日志诊断、导出到手机
 │  ↕ FFmpegKit.executeWithArgumentsAsync│
 ├─────────────────────────────────────┤
 │  ffmpeg-kit-full-gpl 6.0.LTS (AAR)   │  内置 FFmpeg + ffprobe + 全部编码器
@@ -91,6 +91,18 @@ format-forge-android/
 ├─ build.gradle / settings.gradle / gradle.properties
 └─ gradlew / gradle/wrapper/
 ```
+
+## 排障与 v1.1 修复
+
+真机反馈转换报 `Cannot determine format of input stream 0:0 after EOF` / `Error marking filters as finished` 后，做了以下加固：
+
+- **所有输出显式 `-map` 指定流**（音频 `-map 0:a:0`、视频 `-map 0:v:0 -map 0:a:0?`），并加 `-vn/-an/-sn/-dn`。旧版遇到带内嵌封面（attached_pic）的 MP3 时，FFmpeg 会把封面图当成主视频流送进滤镜图，从而触发该报错
+- **类型判定改用文件头 magic + 扩展名**，`MediaMetadataRetriever` 只补充时长/分辨率，不再改写 `kind`（旧版会把带封面的音频误判为 video，走错命令分支）
+- 导入文件重命名为纯 ASCII 内部名（`in_<id>.<ext>`），显示名仍保留原文件名；校验 0 字节并在导入阶段拒绝加密音乐格式（ncm / qmc / kgm）
+- 加大 `-probesize` / `-analyzeduration`，移除视频抽帧的 `-ss 1`（短视频会抽不到帧），去掉 `libmp3lame` 的 `-q:a` 与 `-b:a` 冲突，AMR 补 `-ar 8000 -ac 1`
+- 日志级别提升到 `warning`；失败时把 FFmpeg 原始 `Log{...}` 解析成纯文本、附中文诊断建议，并在「运行日志」里显示完整命令行与输入文件信息（失败会自动展开日志面板）
+
+**转换失败时请展开「运行日志」**：里面有完整 FFmpeg 命令、输入文件大小和引擎原始输出，把日志截图即可定位。常见原因与提示 App 内已直接给出。
 
 ## 注意
 
