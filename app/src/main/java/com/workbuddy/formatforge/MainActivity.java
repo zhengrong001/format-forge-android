@@ -78,12 +78,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(0xFFF2F3EB);
+        getWindow().setStatusBarColor(0xFFFBF7F2);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getWindow().setNavigationBarColor(0xFFF2F3EB);
+            getWindow().setNavigationBarColor(0xFFFBF7F2);
         }
 
         web = new WebView(this);
@@ -217,12 +217,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void removeFile(String id) {
+            if (running) return;   // 正在转换时删除输入会让后续任务读取失败
             File f = findInput(id);
             if (f != null) try { f.delete(); } catch (Exception ignored) {}
         }
 
         @JavascriptInterface
         public void clearOutputs() {
+            if (running) return;   // 正在转换时清空会删掉正在写入的结果
             File[] fs = outDir().listFiles();
             if (fs != null) for (File f : fs) try { f.delete(); } catch (Exception ignored) {}
         }
@@ -323,9 +325,13 @@ public class MainActivity extends Activity {
                         long now = System.currentTimeMillis();
                         if (now - lastProgressAt < 180) return;
                         lastProgressAt = now;
-                        final double sec = statistics.getTime() / 1000.0;
-                        final double speed = statistics.getSpeed();
-                        callJs("window.onJobProgress(" + q(job.id) + "," + sec + "," + speed + ")");
+                        double t = statistics.getTime() / 1000.0;
+                        double speed = statistics.getSpeed();
+                        if (!Double.isFinite(t)) t = 0;
+                        if (!Double.isFinite(speed) || speed < 0) speed = 0;
+                        final double sec = t;
+                        final double spd = speed;
+                        callJs("window.onJobProgress(" + q(job.id) + "," + sec + "," + spd + ")");
                     });
         } catch (Exception e) {
             callJs("window.onJobError(" + q(job.id) + "," + q(e.getMessage()) + ")");
@@ -564,7 +570,8 @@ public class MainActivity extends Activity {
                     m.put("video", v);
                 } catch (Exception ignored) {}
             }
-            if (!"image".equals(kind)) {
+            boolean audioMime = mime != null && mime.toLowerCase(Locale.ROOT).startsWith("audio/");
+            if ("audio".equals(kind) || audioMime) {
                 try {
                     JSONObject a = new JSONObject();
                     a.put("codec", codec);
@@ -635,7 +642,8 @@ public class MainActivity extends Activity {
         if (s.length() > 120) {
             int dot = s.lastIndexOf('.');
             String tail = dot > 0 ? s.substring(dot) : "";
-            s = s.substring(0, 116) + tail;
+            if (tail.length() > 20) tail = tail.substring(0, 20);
+            s = s.substring(0, Math.max(0, 120 - tail.length())) + tail;
         }
         return s.isEmpty() ? "file" : s;
     }
@@ -681,6 +689,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT && resultCode != RESULT_OK) {
+            pendingExportName = null;   // 用户取消保存时不要留下悬挂状态
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) return;
 
         if (requestCode == REQ_PICK) {
